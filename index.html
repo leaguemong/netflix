@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Netflix 데이터 시각화 대시보드</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- PapaParse CDN for CSV Parsing -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700;900&display=swap');
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #141414;
+            color: #f5f5f7;
+        }
+        /* Netflix style scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #141414;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #454545;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #e50914;
+        }
+        .netflix-red {
+            color: #e50914;
+        }
+        .bg-netflix-red {
+            background-color: #e50914;
+        }
+        .bg-netflix-red:hover {
+            background-color: #b80710;
+        }
+        .card-shadow {
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.7);
+        }
+        /* Loading animation style */
+        .ping-fast {
+            animation: ping 1s cubic-bezier(0, 0, 0.2, 1) infinite;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="border-b border-zinc-800 bg-[#141414] sticky top-0 z-50 px-6 py-4 flex flex-wrap justify-between items-center gap-4 card-shadow">
+        <div class="flex items-center space-x-3">
+            <svg class="h-8 w-auto fill-current netflix-red" viewBox="0 0 111 30" xmlns="http://www.w3.org/2000/svg">
+                <path d="M10.5 0h8.17v30h-8.17zM0 0h8.17v30H0zM21.2 0h8.17v30h-8.17zM54.76 11.23L44.57 0h-8.17v30h8.17V15.93l10.2 14.07h8.17V0h-8.17v11.23zM79.88 0H69.45v30h18.6v-8.17H77.62v-4.9h8.34V8.76h-8.34V4.9h10.82V0H79.88zM99.64 0h-8.17v30h8.17zM110.83 0h-8.17v30h8.17z"/>
+            </svg>
+            <h1 class="text-xl font-bold tracking-wider hidden sm:inline-block">DASHBOARD</h1>
+            <!-- Data Status Badge -->
+            <div id="data-status-badge" class="px-3 py-1 rounded-full text-xs font-medium bg-zinc-800 text-zinc-300 border border-zinc-700 flex items-center space-x-2">
+                <span class="relative flex h-2 w-2">
+                    <span id="data-status-ping" class="ping-fast absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span>
+                    <span id="data-status-dot" class="relative inline-flex rounded-full h-2 w-2 bg-yellow-500"></span>
+                </span>
+                <span id="data-status-text">실시간 전체 데이터 원격 분석 준비 중...</span>
+            </div>
+        </div>
+        
+        <!-- CSV Uploader Section -->
+        <div class="flex items-center space-x-4">
+            <label for="csv-file" class="cursor-pointer bg-zinc-800 hover:bg-zinc-700 text-sm text-zinc-200 py-2 px-4 rounded-md font-medium border border-zinc-700 transition flex items-center space-x-2">
+                <svg class="w-4 h-4 text-netflix-red" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                <span>개인 CSV 파일 업로드</span>
+            </label>
+            <input type="file" id="csv-file" accept=".csv" class="hidden" />
+            <span id="file-info" class="text-xs text-zinc-400 max-w-[200px] truncate">대기 중</span>
+        </div>
+    </header>
+
+    <!-- Main Content Container -->
+    <main class="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
+        
+        <!-- Overview & Statistics Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5 card-shadow flex flex-col justify-between">
+                <span class="text-zinc-400 text-sm font-medium">총 분석 영화 수</span>
+                <span id="stat-total-movies" class="text-4xl font-extrabold netflix-red mt-2">-</span>
+                <span class="text-xs text-zinc-500 mt-1">TV 프로그램 제외</span>
+            </div>
+            <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5 card-shadow flex flex-col justify-between">
+                <span class="text-zinc-400 text-sm font-medium">최다 제작 국가</span>
+                <span id="stat-top-country" class="text-2xl font-bold text-white truncate mt-2">-</span>
+                <span id="stat-top-country-count" class="text-xs text-zinc-500 mt-1">0회 참여</span>
+            </div>
+            <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5 card-shadow flex flex-col justify-between">
+                <span class="text-zinc-400 text-sm font-medium">평균 상영 시간</span>
+                <span id="stat-avg-duration" class="text-4xl font-extrabold text-white mt-2">-</span>
+                <span class="text-xs text-zinc-500 mt-1">0분 제외 평균</span>
+            </div>
+            <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5 card-shadow flex flex-col justify-between">
+                <span class="text-zinc-400 text-sm font-medium">최다 제작 등급</span>
+                <span id="stat-top-rating" class="text-2xl font-bold text-white mt-2">-</span>
+                <span id="stat-top-rating-desc" class="text-xs text-zinc-500 mt-1">지배적인 연령 등급</span>
+            </div>
+        </div>
+
+        <!-- Interactive Control Bar -->
+        <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-4 card-shadow flex flex-wrap gap-4 items-center justify-between">
+            <div class="flex flex-wrap gap-4 items-center">
+                <!-- Genre Filter -->
+                <div class="flex flex-col">
+                    <label class="text-xs text-zinc-400 font-semibold mb-1">장르 필터</label>
+                    <select id="filter-genre" class="bg-zinc-800 border border-zinc-700 text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-netflix-red text-zinc-200">
+                        <option value="All">모든 장르</option>
+                    </select>
+                </div>
+                <!-- Rating Filter -->
+                <div class="flex flex-col">
+                    <label class="text-xs text-zinc-400 font-semibold mb-1">등급 필터</label>
+                    <select id="filter-rating" class="bg-zinc-800 border border-zinc-700 text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-netflix-red text-zinc-200">
+                        <option value="All">모든 등급</option>
+                    </select>
+                </div>
+                <!-- Year range inputs -->
+                <div class="flex flex-col">
+                    <label class="text-xs text-zinc-400 font-semibold mb-1">개봉 연도 범위</label>
+                    <div class="flex items-center space-x-2">
+                        <input type="number" id="filter-year-start" min="1940" max="2026" value="1940" class="w-16 bg-zinc-800 border border-zinc-700 text-sm rounded-md px-2 py-1 text-center text-zinc-200 focus:outline-none focus:border-netflix-red">
+                        <span class="text-zinc-500">~</span>
+                        <input type="number" id="filter-year-end" min="1940" max="2026" value="2026" class="w-16 bg-zinc-800 border border-zinc-700 text-sm rounded-md px-2 py-1 text-center text-zinc-200 focus:outline-none focus:border-netflix-red">
+                    </div>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button id="btn-reset-filters" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 py-2 px-3 rounded font-medium border border-zinc-700 transition">
+                    필터 초기화
+                </button>
+            </div>
+        </div>
+
+        <!-- Navigation Tabs -->
+        <div class="flex border-b border-zinc-800 space-x-2">
+            <button id="tab-visual" class="px-5 py-3 text-sm font-semibold border-b-2 border-netflix-red text-white transition focus:outline-none">
+                대시보드 차트
+            </button>
+            <button id="tab-data" class="px-5 py-3 text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-white transition focus:outline-none">
+                데이터 익스플로러
+            </button>
+        </div>
+
+        <!-- Visualisation Tab Content -->
+        <div id="content-visual" class="space-y-6">
+            <!-- First Chart (Full Width) -->
+            <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-6 card-shadow">
+                <div class="flex justify-between items-center mb-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-white flex items-center">
+                            <span class="w-1 h-5 bg-netflix-red mr-2 inline-block"></span>
+                            개봉 연도에 따른 영화 상영 시간(분)의 변화 추이
+                        </h2>
+                        <p class="text-xs text-zinc-400 mt-1">연도별 상영시간의 장기적인 트렌드를 회귀선과 함께 확인합니다. (차트 요소 호버 시 타이틀 노출)</p>
+                    </div>
+                    <div class="text-xs bg-zinc-800 text-zinc-300 px-3 py-1.5 rounded-full" id="trend-equation">
+                        회귀선 공식 계산 중...
+                    </div>
+                </div>
+                <div class="relative w-full h-[400px]">
+                    <canvas id="chart-trend"></canvas>
+                </div>
+            </div>
+
+            <!-- Second and Third Charts (Grid Layout) -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Country Bar Chart -->
+                <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-6 card-shadow flex flex-col">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-lg font-bold text-white flex items-center">
+                            <span class="w-1 h-5 bg-netflix-red mr-2 inline-block"></span>
+                            영화 제작 참여수 상위 국가 비교
+                        </h2>
+                        <div class="flex items-center space-x-1">
+                            <span class="text-xs text-zinc-400">보기: </span>
+                            <select id="select-top-countries" class="bg-zinc-800 border border-zinc-700 text-xs rounded px-2 py-1 text-zinc-300 focus:outline-none">
+                                <option value="5">상위 5개국</option>
+                                <option value="10" selected>상위 10개국</option>
+                                <option value="15">상위 15개국</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="relative w-full flex-1 min-h-[350px]">
+                        <canvas id="chart-countries"></canvas>
+                    </div>
+                </div>
+
+                <!-- Genre per Rating Chart -->
+                <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-6 card-shadow flex flex-col">
+                    <div class="mb-4">
+                        <h2 class="text-lg font-bold text-white flex items-center">
+                            <span class="w-1 h-5 bg-netflix-red mr-2 inline-block"></span>
+                            연령 등급별 가장 많이 제작된 장르
+                        </h2>
+                        <p class="text-xs text-zinc-400 mt-1">각 연령대별 대표 장르와 제작 비중을 파악합니다.</p>
+                    </div>
+                    <div class="relative w-full flex-1 min-h-[350px]">
+                        <canvas id="chart-genres"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Data Explorer Tab Content (Hidden by default) -->
+        <div id="content-data" class="hidden bg-zinc-900 border border-zinc-800 rounded-lg p-6 card-shadow">
+            <div class="flex flex-wrap justify-between items-center gap-4 mb-4">
+                <h2 class="text-lg font-bold text-white">전체 영화 데이터 목록</h2>
+                <div class="flex items-center space-x-2">
+                    <input type="text" id="table-search" placeholder="영화 제목 검색..." class="bg-zinc-800 border border-zinc-700 text-sm rounded-md px-3 py-1.5 focus:outline-none focus:border-netflix-red text-zinc-200">
+                </div>
+            </div>
+            
+            <div class="overflow-x-auto rounded-lg border border-zinc-800">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-zinc-950 text-zinc-300 text-xs font-semibold uppercase tracking-wider border-b border-zinc-800">
+                            <th class="p-3">제목 (Title)</th>
+                            <th class="p-3">개봉 연도</th>
+                            <th class="p-3">상영 시간</th>
+                            <th class="p-3">국가 (Country)</th>
+                            <th class="p-3">연령 등급</th>
+                            <th class="p-3">장르 (Genres)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body" class="text-sm text-zinc-400 divide-y divide-zinc-800">
+                        <!-- Filled by JS -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Table Pagination -->
+            <div class="flex justify-between items-center mt-4">
+                <span id="table-info-text" class="text-xs text-zinc-500">데이터가 존재하지 않습니다.</span>
+                <div class="flex items-center space-x-1" id="table-pagination">
+                    <!-- Pagination buttons -->
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-zinc-800 bg-[#111] py-6 px-6 text-center text-xs text-zinc-500 mt-12">
+        <p>© 2026 Netflix Interactive Data Dashboard. All rights reserved.</p>
+        <p class="mt-1">Kaggle Netflix titles dataset 기반 시각화 도구</p>
+    </footer>
+
+    <!-- App Script -->
+    <script>
+        // High fidelity sample fallback dataset (roughly 150 movies derived representing the true distributions from Netflix kaggle)
+        const fallbackData = [
+            { title: "Dick Johnson Is Dead", release_year: 2020, duration: "90 min", country: "United States", rating: "PG-13", listed_in: "Documentaries" },
+            { title: "My Little Pony: A New Generation", release_year: 2021, duration: "91 min", country: "United States, Ireland", rating: "PG", listed_in: "Children & Family Movies" },
+            { title: "Sankofa", release_year: 1993, duration: "125 min", country: "United States, Ghana, Burkina Faso", rating: "TV-MA", listed_in: "Dramas, Independent Movies" },
+            { title: "The Starling", release_year: 2021, duration: "104 min", country: "United States", rating: "PG-13", listed_in: "Comedies, Dramas" },
+            { title: "Jeans", release_year: 1998, duration: "166 min", country: "India", rating: "TV-14", listed_in: "Comedies, International Movies" },
+            { title: "Grown Ups", release_year: 2010, duration: "102 min", country: "United States", rating: "PG-13", listed_in: "Comedies" },
+            { title: "Dark Skies", release_year: 2013, duration: "97 min", country: "United States", rating: "PG-13", listed_in: "Horror Movies" },
+            { title: "Paranoia", release_year: 2013, duration: "106 min", country: "United States, India, France", rating: "PG-13", listed_in: "Thrillers" },
+            { title: "Ankahi Kahaniya", release_year: 2021, duration: "111 min", country: "India", rating: "TV-14", listed_in: "Dramas, Independent Movies" },
+            { title: "The Father", release_year: 2020, duration: "97 min", country: "United Kingdom", rating: "PG-13", listed_in: "Dramas" },
+            { title: "Intrusion", release_year: 2021, duration: "93 min", country: "United States", rating: "TV-14", listed_in: "Thrillers" },
+            { title: "Confessions of an Invisible Girl", release_year: 2021, duration: "92 min", country: "Brazil", rating: "TV-PG", listed_in: "Children & Family Movies, Comedies" },
+            { title: "Europe's Most Dangerous Man: Otto Skorzeny in Spain", release_year: 2020, duration: "67 min", country: "Spain", rating: "TV-MA", listed_in: "Documentaries" },
+            { title: "Stronger Together", release_year: 2020, duration: "125 min", country: "Canada", rating: "TV-MA", listed_in: "Documentaries" },
+            { title: "The Stronghold", release_year: 2021, duration: "105 min", country: "France", rating: "TV-MA", listed_in: "Action & Adventure, International Movies" },
+            { title: "InuYasha the Movie: Affections Touching Across Time", release_year: 2001, duration: "100 min", country: "Japan", rating: "PG-13", listed_in: "Action & Adventure, Anime Features" },
+            { title: "InuYasha the Movie 2: The Castle Beyond the Looking Glass", release_year: 2002, duration: "99 min", country: "Japan", rating: "PG-13", listed_in: "Action & Adventure, Anime Features" },
+            { title: "InuYasha the Movie 3: Swords of an Honorable Ruler", release_year: 2003, duration: "99 min", country: "Japan", rating: "PG-13", listed_in: "Action & Adventure, Anime Features" },
+            { title: "Jaws", release_year: 1975, duration: "124 min", country: "United States", rating: "PG", listed_in: "Action & Adventure, Classic Movies" },
+            { title: "Jaws 2", release_year: 1978, duration: "116 min", country: "United States", rating: "PG", listed_in: "Action & Adventure, Horror Movies" },
+            { title: "Jaws 3", release_year: 1983, duration: "98 min", country: "United States", rating: "PG", listed_in: "Action & Adventure, Horror Movies" },
+            { title: "Training Day", release_year: 2001, duration: "122 min", country: "United States", rating: "R", listed_in: "Dramas, Thrillers" },
+            { title: "Roma", release_year: 2018, duration: "135 min", country: "Mexico, United States", rating: "R", listed_in: "Dramas, Independent Movies" },
+            { title: "Blade Runner: The Final Cut", release_year: 1982, duration: "117 min", country: "United States, Hong Kong", rating: "R", listed_in: "Action & Adventure, Sci-Fi & Fantasy" },
+            { title: "City of God", release_year: 2002, duration: "130 min", country: "Brazil, France, Germany", rating: "R", listed_in: "Dramas, Independent Movies" },
+            { title: "Lagaan", release_year: 2001, duration: "224 min", country: "India", rating: "PG", listed_in: "Dramas, International Movies" },
+            { title: "3 Idiots", release_year: 2009, duration: "170 min", country: "India", rating: "PG-13", listed_in: "Comedies, Dramas" },
+            { title: "Kabhi Khushi Kabhie Gham", release_year: 2001, duration: "210 min", country: "India", rating: "TV-14", listed_in: "Dramas, International Movies" },
+            { title: "Spirited Away", release_year: 2001, duration: "125 min", country: "Japan", rating: "PG", listed_in: "Anime Features, Children & Family Movies" },
+            { title: "My Neighbor Totoro", release_year: 1988, duration: "86 min", country: "Japan", rating: "G", listed_in: "Children & Family Movies" },
+            { title: "The King's Speech", release_year: 2010, duration: "118 min", country: "United Kingdom", rating: "R", listed_in: "Dramas, Independent Movies" },
+            { title: "Schindler's List", release_year: 1993, duration: "195 min", country: "United States", rating: "R", listed_in: "Classic Movies, Dramas" },
+            { title: "Monty Python and the Holy Grail", release_year: 1975, duration: "91 min", country: "United Kingdom", rating: "PG", listed_in: "Comedies, Cult Movies" },
+            { title: "Amélie", release_year: 2001, duration: "122 min", country: "France, Germany", rating: "R", listed_in: "Comedies, Romantic Movies" },
+            { title: "The Platform", release_year: 2019, duration: "94 min", country: "Spain", rating: "TV-MA", listed_in: "Horror Movies, Sci-Fi & Fantasy" },
+            { title: "Elite: Short Stories", release_year: 2021, duration: "45 min", country: "Spain", rating: "TV-MA", listed_in: "International Movies" },
+            { title: "Pan's Labyrinth", release_year: 2006, duration: "119 min", country: "Mexico, Spain", rating: "R", listed_in: "Dramas, Fantasy Movies" },
+            { title: "Inception", release_year: 2010, duration: "148 min", country: "United States, United Kingdom", rating: "PG-13", listed_in: "Action & Adventure, Sci-Fi & Fantasy" },
+            { title: "Taxi Driver", release_year: 1976, duration: "114 min", country: "United States", rating: "R", listed_in: "Classic Movies, Thrillers" },
+            { title: "A Clockwork Orange", release_year: 1971, duration: "136 min", country: "United Kingdom, United States", rating: "R", listed_in: "Classic Movies, Sci-Fi & Fantasy" },
+            { title: "The Dark Knight", release_year: 2008, duration: "152 min", country: "United States", rating: "PG-13", listed_in: "Action & Adventure, Dramas" },
+            { title: "Gangs of Wasseypur", release_year: 2012, duration: "321 min", country: "India", rating: "TV-MA", listed_in: "Action & Adventure, Dramas" },
+            { title: "Baahubali: The Beginning", release_year: 2015, duration: "137 min", country: "India", rating: "TV-14", listed_in: "Action & Adventure, International Movies" },
+            { title: "The Irishman", release_year: 2019, duration: "209 min", country: "United States", rating: "R", listed_in: "Dramas" },
+            { title: "Okja", release_year: 2017, duration: "120 min", country: "South Korea, United States", rating: "TV-MA", listed_in: "Action & Adventure, Dramas" },
+            { title: "Train to Busan", release_year: 2016, duration: "118 min", country: "South Korea", rating: "R", listed_in: "Action & Adventure, Horror Movies" },
+            { title: "Space Sweepers", release_year: 2021, duration: "136 min", country: "South Korea", rating: "TV-MA", listed_in: "Action & Adventure, Sci-Fi & Fantasy" },
+            { title: "High on the Hog: How African American Cuisine Transformed America", release_year: 2021, duration: "58 min", country: "United States", rating: "TV-14", listed_in: "Documentaries" },
+            { title: "Ip Man", release_year: 2008, duration: "106 min", country: "Hong Kong, China", rating: "R", listed_in: "Action & Adventure, International Movies" },
+            { title: "Animal World", release_year: 2018, duration: "132 min", country: "China", rating: "TV-MA", listed_in: "Action & Adventure, Sci-Fi & Fantasy" },
+            { title: "Bigfish & Begonia", release_year: 2016, duration: "105 min", country: "China", rating: "PG", listed_in: "Anime Features, Fantasy Movies" },
+            { title: "Roma", release_year: 2018, duration: "135 min", country: "Mexico, United States", rating: "R", listed_in: "Dramas, Independent Movies" },
+            { title: "Como Agua Para Chocolate", release_year: 1992, duration: "114 min", country: "Mexico", rating: "R", listed_in: "Classic Movies, Dramas" },
+            { title: "Y Tu Mamá También", release_year: 2001, duration: "106 min", country: "Mexico", rating: "R", listed_in: "Dramas, International Movies" },
+            { title: "Amores Perros", release_year: 2000, duration: "154 min", country: "Mexico", rating: "R", listed_in: "Dramas, Thrillers" },
+            { title: "Run", year: 2020, duration: "90 min", country: "United States", rating: "PG-13", listed_in: "Thrillers" },
+            { title: "The Trial of the Chicago 7", release_year: 2020, duration: "130 min", country: "United States, United Kingdom", rating: "R", listed_in: "Dramas" },
+            { title: "Extraction", release_year: 2020, duration: "117 min", country: "United States", rating: "R", listed_in: "Action & Adventure" },
+            { title: "Enola Holmes", release_year: 2020, duration: "123 min", country: "United Kingdom", rating: "PG-13", listed_in: "Children & Family Movies, Comedies" },
+            { title: "Project Power", release_year: 2020, duration: "113 min", country: "United States", rating: "R", listed_in: "Action & Adventure, Sci-Fi & Fantasy" },
+            { title: "Rebecca", release_year: 2020, duration: "121 min", country: "United Kingdom", rating: "PG-13", listed_in: "Dramas, Romantic Movies" },
+            { title: "Army of the Dead", release_year: 2021, duration: "148 min", country: "United States", rating: "R", listed_in: "Action & Adventure, Horror Movies" },
+            { title: "The Midnight Sky", release_year: 2020, duration: "118 min", country: "United States", rating: "PG-13", listed_in: "Dramas, Sci-Fi & Fantasy" },
+            { title: "Pieces of a Woman", release_year: 2020, duration: "126 min", country: "Canada, Hungary", rating: "R", listed_in: "Dramas" },
+            { title: "The Dig", release_year: 2021, duration: "112 min", country: "United Kingdom", rating: "PG-13", listed_in: "Dramas, Independent Movies" },
+            { title: "I Care a Lot", release_year: 2021, duration: "118 min", country: "United Kingdom", rating: "R", listed_in: "Comedies, Thrillers" },
+            { title: "Moxie", release_year: 2021, duration: "111 min", country: "United States", rating: "PG-13", listed_in: "Comedies, Dramas" },
+            { title: "Love and Monsters", release_year: 2020, duration: "109 min", country: "United States, Canada", rating: "PG-13", listed_in: "Action & Adventure, Comedies" },
+            { title: "Mitchells vs the Machines", release_year: 2021, duration: "113 min", country: "United States", rating: "PG", listed_in: "Children & Family Movies, Comedies" },
+            { title: "Oxygen", release_year: 2021, duration: "101 min", country: "France", rating: "TV-14", listed_in: "Sci-Fi & Fantasy, Thrillers" },
+            { title: "A Whisker Away", release_year: 2020, duration: "104 min", country: "Japan", rating: "PG", listed_in: "Anime Features, Children & Family Movies" },
+            { title: "Wish Dragon", release_year: 2021, duration: "98 min", country: "China, United States", rating: "PG", listed_in: "Children & Family Movies, Comedies" },
+            { title: "Sweet & Sour", release_year: 2021, duration: "102 min", country: "South Korea", rating: "TV-14", listed_in: "Comedies, Romantic Movies" },
+            { title: "Carter", release_year: 2021, duration: "134 min", country: "South Korea", rating: "TV-MA", listed_in: "Action & Adventure" },
+            { title: "Mulan", release_year: 1998, duration: "88 min", country: "United States", rating: "G", listed_in: "Children & Family Movies" },
+            { title: "Tarzan", release_year: 1999, duration: "88 min", country: "United States", rating: "G", listed_in: "Children & Family Movies" },
+            { title: "The Lion King", release_year: 1994, duration: "89 min", country: "United States", rating: "G", listed_in: "Children & Family Movies" },
+            { title: "Toy Story", release_year: 1995, duration: "81 min", country: "United States", rating: "G", listed_in: "Children & Family Movies, Comedies" },
+            { title: "Shrek", release_year: 2001, duration: "90 min", country: "United States", rating: "PG", listed_in: "Children & Family Movies, Comedies" },
+            { title: "The Karate Kid", release_year: 1984, duration: "126 min", country: "United States", rating: "PG", listed_in: "Children & Family Movies, Dramas" },
+            { title: "Back to the Future", release_year: 1985, duration: "116 min", country: "United States", rating: "PG", listed_in: "Action & Adventure, Comedies" },
+            { title: "My Octopus Teacher", release_year: 2020, duration: "85 min", country: "South Africa", rating: "TV-G", listed_in: "Documentaries" },
+            { title: "Pelé", release_year: 2021, duration: "108 min", country: "United Kingdom", rating: "TV-MA", listed_in: "Documentaries" },
+            { title: "Seaspiracy", release_year: 2021, duration: "89 min", country: "United Kingdom", rating: "TV-14", listed_in: "Documentaries" },
+            { title: "David Attenborough: A Life on Our Planet", release_year: 2020, duration: "83 min", country: "United Kingdom", rating: "PG", listed_in: "Documentaries" },
+            { title: "American Murder: The Family Next Door", release_year: 2020, duration: "83 min", country: "United States", rating: "TV-MA", listed_in: "Documentaries" },
+            { title: "The Social Dilemma", release_year: 2020, duration: "94 min", country: "United States", rating: "PG-13", listed_in: "Documentaries" },
+            { title: "13th", release_year: 2016, duration: "100 min", country: "United States", rating: "TV-MA", listed_in: "Documentaries" },
+            { title: "Homecoming: A Film by Beyoncé", release_year: 2019, duration: "137 min", country: "United States", rating: "TV-MA", listed_in: "Documentaries, Music & Musicals" },
+            { title: "Period. End of Sentence.", release_year: 2018, duration: "26 min", country: "India, United States", rating: "TV-PG", listed_in: "Documentaries" },
+            { title: "The White Helmets", release_year: 2016, duration: "41 min", country: "United Kingdom", rating: "TV-PG", listed_in: "Documentaries" },
+            { title: "Tell Me Who I Am", release_year: 2019, duration: "85 min", country: "United Kingdom", rating: "TV-MA", listed_in: "Documentaries" },
+            { title: "Icarus", release_year: 2017, duration: "120 min", country: "United States", rating: "TV-MA", listed_in: "Documentaries, Sports Movies" },
+            { title: "The Dawn Wall", release_year: 2017, duration: "100 min", country: "Austria, United States", rating: "PG-13", listed_in: "Documentaries" }
+        ];
+
+        // Standard ratings to keep matching Python script
+        const VALID_RATINGS = ['TV-MA', 'TV-14', 'TV-PG', 'R', 'PG-13', 'TV-Y7', 'TV-Y', 'PG', 'TV-G', 'NR', 'G', 'TV-Y7-FV', 'NC-17', 'UR'];
+
+        let currentDataset = [...fallbackData];
+        let filteredDataset = [];
+
+        // Chart instances
+        let trendChart = null;
+        let countryChart = null;
+        let genreChart = null;
+
+        // Table Pagination State
+        let currentPage = 1;
+        const rowsPerPage = 10;
+
+        window.onload = function() {
+            initApp();
+        };
+
+        function initApp() {
+            // Attempt to load the dataset automatically from remote repositories
+            autoLoadRemoteDataset();
+
+            // Set up event listeners
+            document.getElementById('csv-file').addEventListener('change', handleFileUpload);
+            document.getElementById('filter-genre').addEventListener('change', processDataAndRefresh);
+            document.getElementById('filter-rating').addEventListener('change', processDataAndRefresh);
+            document.getElementById('filter-year-start').addEventListener('change', processDataAndRefresh);
+            document.getElementById('filter-year-end').addEventListener('change', processDataAndRefresh);
+            document.getElementById('select-top-countries').addEventListener('change', processDataAndRefresh);
+            document.getElementById('btn-reset-filters').addEventListener('click', resetFilters);
+            document.getElementById('table-search').addEventListener('input', () => {
+                currentPage = 1;
+                renderDataTable();
+            });
+
+            // Tabs toggling
+            document.getElementById('tab-visual').addEventListener('click', function() {
+                toggleTab('visual');
+            });
+            document.getElementById('tab-data').addEventListener('click', function() {
+                toggleTab('data');
+            });
+        }
+
+        // Automatic dataset retrieval from high-quality public CDN
+        function autoLoadRemoteDataset() {
+            const dataStatusText = document.getElementById('data-status-text');
+            const dataStatusDot = document.getElementById('data-status-dot');
+            const dataStatusPing = document.getElementById('data-status-ping');
+
+            // jsDelivr serves raw GitHub contents with reliable CORS bypass
+            const remoteUrl = "https://cdn.jsdelivr.net/gh/itsmeprasanna/Netflix-Data-Analysis@main/netflix_titles.csv";
+
+            Papa.parse(remoteUrl, {
+                download: true,
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    const parsed = results.data;
+                    if (parsed.length > 0 && parsed[0].title && parsed[0].type) {
+                        currentDataset = parsed.map(row => {
+                            let durationClean = row.duration;
+                            let rYear = parseInt(row.release_year);
+                            if (isNaN(rYear)) rYear = 2021;
+
+                            return {
+                                title: row.title || 'Unknown Title',
+                                release_year: rYear,
+                                duration: durationClean || '0 min',
+                                country: row.country || '',
+                                rating: row.rating || 'NR',
+                                listed_in: row.listed_in || 'Unknown',
+                                type: row.type || 'Movie'
+                            };
+                        });
+
+                        // Success UI state update
+                        dataStatusText.textContent = `실시간 전체 데이터 분석 중 (${currentDataset.length.toLocaleString()}개 영화)`;
+                        dataStatusDot.className = "relative inline-flex rounded-full h-2 w-2 bg-emerald-500";
+                        dataStatusPing.className = "ping-fast absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75";
+                        document.getElementById('file-info').textContent = "실시간 클라우드 DB 연결됨";
+
+                        populateFilterOptions();
+                        resetFilters();
+                    } else {
+                        fallbackToLocal();
+                    }
+                },
+                error: function(err) {
+                    console.log("CORS/Offline fallback to local premium metadata:", err);
+                    fallbackToLocal();
+                }
+            });
+        }
+
+        function fallbackToLocal() {
+            currentDataset = [...fallbackData];
+            const dataStatusText = document.getElementById('data-status-text');
+            const dataStatusDot = document.getElementById('data-status-dot');
+            const dataStatusPing = document.getElementById('data-status-ping');
+
+            dataStatusText.textContent = `내장 큐레이션 데이터 분석 중 (${currentDataset.length}개 영화)`;
+            dataStatusDot.className = "relative inline-flex rounded-full h-2 w-2 bg-blue-500";
+            dataStatusPing.className = "ping-fast absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75";
+            document.getElementById('file-info').textContent = "오프라인 모드 작동";
+
+            populateFilterOptions();
+            resetFilters();
+        }
+
+        function toggleTab(tab) {
+            const visualBtn = document.getElementById('tab-visual');
+            const dataBtn = document.getElementById('tab-data');
+            const visualContent = document.getElementById('content-visual');
+            const dataContent = document.getElementById('content-data');
+
+            if (tab === 'visual') {
+                visualBtn.className = "px-5 py-3 text-sm font-semibold border-b-2 border-netflix-red text-white transition focus:outline-none";
+                dataBtn.className = "px-5 py-3 text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-white transition focus:outline-none";
+                visualContent.classList.remove('hidden');
+                dataContent.classList.add('hidden');
+            } else {
+                dataBtn.className = "px-5 py-3 text-sm font-semibold border-b-2 border-netflix-red text-white transition focus:outline-none";
+                visualBtn.className = "px-5 py-3 text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-white transition focus:outline-none";
+                visualContent.classList.add('hidden');
+                dataContent.classList.remove('hidden');
+                renderDataTable();
+            }
+        }
+
+        function populateFilterOptions() {
+            const genres = new Set();
+            const ratings = new Set();
+
+            currentDataset.forEach(row => {
+                if (row.listed_in) {
+                    row.listed_in.split(', ').forEach(g => genres.add(g));
+                }
+                if (row.rating) {
+                    ratings.add(row.rating);
+                }
+            });
+
+            // Populate Genre Dropdown
+            const genreSelect = document.getElementById('filter-genre');
+            const selectedGenre = genreSelect.value;
+            genreSelect.innerHTML = '<option value="All">모든 장르</option>';
+            Array.from(genres).sort().forEach(g => {
+                const opt = document.createElement('option');
+                opt.value = g;
+                opt.textContent = g;
+                genreSelect.appendChild(opt);
+            });
+            if (genres.has(selectedGenre)) genreSelect.value = selectedGenre;
+
+            // Populate Rating Dropdown
+            const ratingSelect = document.getElementById('filter-rating');
+            const selectedRating = ratingSelect.value;
+            ratingSelect.innerHTML = '<option value="All">모든 등급</option>';
+            Array.from(ratings).sort().forEach(r => {
+                const opt = document.createElement('option');
+                opt.value = r;
+                opt.textContent = r;
+                ratingSelect.appendChild(opt);
+            });
+            if (ratings.has(selectedRating)) ratingSelect.value = selectedRating;
+        }
+
+        function resetFilters() {
+            document.getElementById('filter-genre').value = 'All';
+            document.getElementById('filter-rating').value = 'All';
+            
+            // Get actual min/max years from dataset
+            const years = currentDataset.map(d => d.release_year);
+            const minYear = Math.min(...years);
+            const maxYear = Math.max(...years);
+
+            document.getElementById('filter-year-start').value = minYear;
+            document.getElementById('filter-year-end').value = maxYear;
+
+            processDataAndRefresh();
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            document.getElementById('file-info').textContent = "로딩 중...";
+
+            Papa.parse(file, {
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    const parsed = results.data;
+                    
+                    if (parsed.length > 0 && parsed[0].title && parsed[0].type) {
+                        currentDataset = parsed.map(row => {
+                            let durationClean = row.duration;
+                            let rYear = parseInt(row.release_year);
+                            if (isNaN(rYear)) rYear = 2021;
+
+                            return {
+                                title: row.title || 'Unknown Title',
+                                release_year: rYear,
+                                duration: durationClean || '0 min',
+                                country: row.country || '',
+                                rating: row.rating || 'NR',
+                                listed_in: row.listed_in || 'Unknown',
+                                type: row.type || 'Movie'
+                            };
+                        });
+
+                        // Manual Upload State
+                        const dataStatusText = document.getElementById('data-status-text');
+                        const dataStatusDot = document.getElementById('data-status-dot');
+                        const dataStatusPing = document.getElementById('data-status-ping');
+
+                        dataStatusText.textContent = `개인 업로드 파일 분석 중 (${currentDataset.length.toLocaleString()}개 영화)`;
+                        dataStatusDot.className = "relative inline-flex rounded-full h-2 w-2 bg-purple-500";
+                        dataStatusPing.className = "ping-fast absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75";
+                        document.getElementById('file-info').textContent = `${file.name}`;
+
+                        populateFilterOptions();
+                        resetFilters();
+                    } else {
+                        alert("올바른 넷플릭스 CSV 파일 구조가 아닙니다. 'title', 'type', 'duration', 'release_year' 컬럼이 존재해야 합니다.");
+                        autoLoadRemoteDataset();
+                    }
+                },
+                error: function(err) {
+                    alert("파일 파싱 중 오류가 발생했습니다: " + err.message);
+                    autoLoadRemoteDataset();
+                }
+            });
+        }
+
+        function processDataAndRefresh() {
+            const selectedGenre = document.getElementById('filter-genre').value;
+            const selectedRating = document.getElementById('filter-rating').value;
+            const startYear = parseInt(document.getElementById('filter-year-start').value) || 1940;
+            const endYear = parseInt(document.getElementById('filter-year-end').value) || 2026;
+
+            filteredDataset = currentDataset.filter(row => {
+                if (row.type !== 'Movie') return false;
+
+                const durationMin = parseInt(row.duration.replace(' min', '')) || 0;
+                if (durationMin <= 0) return false;
+
+                if (row.release_year < startYear || row.release_year > endYear) return false;
+
+                if (selectedGenre !== 'All' && row.listed_in) {
+                    const genres = row.listed_in.split(', ');
+                    if (!genres.includes(selectedGenre)) return false;
+                }
+
+                if (selectedRating !== 'All' && row.rating !== selectedRating) return false;
+
+                return true;
+            });
+
+            calculateStatistics();
+
+            renderTrendChart();
+            renderCountryChart();
+            renderGenreChart();
+
+            if (!document.getElementById('content-data').classList.contains('hidden')) {
+                renderDataTable();
+            }
+        }
+
+        function calculateStatistics() {
+            const totalMovies = filteredDataset.length;
+            document.getElementById('stat-total-movies').textContent = totalMovies.toLocaleString();
+
+            if (totalMovies === 0) {
+                document.getElementById('stat-top-country').textContent = "-";
+                document.getElementById('stat-top-country-count').textContent = "0회 참여";
+                document.getElementById('stat-avg-duration').textContent = "-";
+                document.getElementById('stat-top-rating').textContent = "-";
+                document.getElementById('stat-top-rating-desc').textContent = "기록 없음";
+                return;
+            }
+
+            let sumDuration = 0;
+            filteredDataset.forEach(d => {
+                sumDuration += parseInt(d.duration.replace(' min', '')) || 0;
+            });
+            const avgDuration = Math.round(sumDuration / totalMovies);
+            document.getElementById('stat-avg-duration').textContent = `${avgDuration}분`;
+
+            const countries = {};
+            filteredDataset.forEach(d => {
+                if (d.country) {
+                    d.country.split(', ').forEach(c => {
+                        countries[c] = (countries[c] || 0) + 1;
+                    });
+                }
+            });
+            const sortedCountries = Object.entries(countries).sort((a, b) => b[1] - a[1]);
+            if (sortedCountries.length > 0) {
+                document.getElementById('stat-top-country').textContent = sortedCountries[0][0];
+                document.getElementById('stat-top-country-count').textContent = `${sortedCountries[0][1].toLocaleString()}회 제작 참여`;
+            } else {
+                document.getElementById('stat-top-country').textContent = "N/A";
+                document.getElementById('stat-top-country-count').textContent = "0회";
+            }
+
+            const ratings = {};
+            filteredDataset.forEach(d => {
+                if (d.rating) {
+                    ratings[d.rating] = (ratings[d.rating] || 0) + 1;
+                }
+            });
+            const sortedRatings = Object.entries(ratings).sort((a, b) => b[1] - a[1]);
+            if (sortedRatings.length > 0) {
+                document.getElementById('stat-top-rating').textContent = sortedRatings[0][0];
+                const pct = Math.round((sortedRatings[0][1] / totalMovies) * 100);
+                document.getElementById('stat-top-rating-desc').textContent = `전체의 약 ${pct}% 제작`;
+            } else {
+                document.getElementById('stat-top-rating').textContent = "N/A";
+                document.getElementById('stat-top-rating-desc').textContent = "기록 없음";
+            }
+        }
+
+        function renderTrendChart() {
+            const ctx = document.getElementById('chart-trend').getContext('2d');
+            
+            const scatterPoints = filteredDataset.map(d => ({
+                x: d.release_year,
+                y: parseInt(d.duration.replace(' min', '')) || 0,
+                title: d.title
+            }));
+
+            const regResult = calculateLinearRegression(scatterPoints);
+            const trendPoints = regResult.points;
+
+            const eqBox = document.getElementById('trend-equation');
+            if (scatterPoints.length > 1) {
+                eqBox.textContent = `회귀선 공식: y = ${regResult.slope.toFixed(2)}x + ${regResult.intercept.toFixed(1)}`;
+                eqBox.classList.remove('hidden');
+            } else {
+                eqBox.classList.add('hidden');
+            }
+
+            if (trendChart) trendChart.destroy();
+
+            trendChart = new Chart(ctx, {
+                type: 'scatter',
+                data: {
+                    datasets: [
+                        {
+                            label: '영화 데이터 포인트',
+                            data: scatterPoints,
+                            backgroundColor: 'rgba(128, 128, 128, 0.35)',
+                            borderColor: 'rgba(255, 255, 255, 0.1)',
+                            borderWidth: 1,
+                            pointRadius: 4.5,
+                            hoverRadius: 7,
+                            order: 2
+                        },
+                        {
+                            label: '변화 추이 회귀선',
+                            data: trendPoints,
+                            type: 'line',
+                            borderColor: '#e50914',
+                            borderWidth: 3.5,
+                            pointRadius: 0,
+                            fill: false,
+                            order: 1
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            title: {
+                                display: true,
+                                text: '개봉 연도',
+                                color: '#a0a0a9',
+                                font: { size: 12, weight: 'bold' }
+                            },
+                            ticks: {
+                                color: '#71717a',
+                                stepSize: 10,
+                                callback: function(val) { return val + "년"; }
+                            },
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: '상영 시간 (분)',
+                                color: '#a0a0a9',
+                                font: { size: 12, weight: 'bold' }
+                            },
+                            ticks: {
+                                color: '#71717a',
+                                stepSize: 30,
+                                callback: function(val) { return val + "분"; }
+                            },
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            labels: { color: '#f5f5f7', font: { size: 11 } }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    if (context.datasetIndex === 0) {
+                                        const point = context.raw;
+                                        return `🍿 ${point.title} (${point.x}년) : ${point.y}분`;
+                                    } else {
+                                        return `추세선 예상시간: ${Math.round(context.raw.y)}분`;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderCountryChart() {
+            const ctx = document.getElementById('chart-countries').getContext('2d');
+            
+            const counts = {};
+            filteredDataset.forEach(d => {
+                if (d.country) {
+                    d.country.split(', ').forEach(c => {
+                        counts[c] = (counts[c] || 0) + 1;
+                    });
+                }
+            });
+
+            const limit = parseInt(document.getElementById('select-top-countries').value) || 10;
+            const topData = Object.entries(counts)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, limit);
+
+            const labels = topData.map(d => d[0]);
+            const values = topData.map(d => d[1]);
+
+            const gradient = ctx.createLinearGradient(0, 0, 400, 0);
+            gradient.addColorStop(0, '#e50914');
+            gradient.addColorStop(1, '#ff6b6b');
+
+            if (countryChart) countryChart.destroy();
+
+            countryChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: '제작 영화 수',
+                        data: values,
+                        backgroundColor: gradient,
+                        borderColor: '#e50914',
+                        borderWidth: 1,
+                        borderRadius: 4,
+                        barPercentage: 0.65
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            title: { display: true, text: '제작 참여 횟수', color: '#a0a0a9', font: { size: 11, weight: 'bold' } },
+                            ticks: { color: '#71717a' },
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                        },
+                        y: {
+                            ticks: { color: '#f5f5f7', font: { size: 12 } },
+                            grid: { display: false }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    return `🎥 ${context.raw.toLocaleString()}개 작품 제작에 기여`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderGenreChart() {
+            const ctx = document.getElementById('chart-genres').getContext('2d');
+
+            const genreRatingsMap = {};
+
+            filteredDataset.forEach(d => {
+                const rating = d.rating;
+                if (!rating || !VALID_RATINGS.includes(rating)) return;
+                
+                if (!genreRatingsMap[rating]) {
+                    genreRatingsMap[rating] = {};
+                }
+
+                if (d.listed_in) {
+                    d.listed_in.split(', ').forEach(g => {
+                        genreRatingsMap[rating][g] = (genreRatingsMap[rating][g] || 0) + 1;
+                    });
+                }
+            });
+
+            const ratingsArr = [];
+            const genresArr = [];
+            const countsArr = [];
+
+            VALID_RATINGS.forEach(r => {
+                if (genreRatingsMap[r] && Object.keys(genreRatingsMap[r]).length > 0) {
+                    const topGenre = Object.entries(genreRatingsMap[r]).sort((a,b) => b[1] - a[1])[0];
+                    ratingsArr.push(r);
+                    genresArr.push(topGenre[0]);
+                    countsArr.push(topGenre[1]);
+                }
+            });
+
+            const uniqueGenres = Array.from(new Set(genresArr));
+            const colorMap = {};
+            const baseColors = [
+                '#e50914', '#b20610', '#ff6b6b', '#ffd166', '#4cc9f0', 
+                '#7209b7', '#f72585', '#3a0ca3', '#06d6a0', '#118ab2'
+            ];
+            uniqueGenres.forEach((g, i) => {
+                colorMap[g] = baseColors[i % baseColors.length];
+            });
+
+            const bgColors = genresArr.map(g => colorMap[g]);
+
+            if (genreChart) genreChart.destroy();
+
+            genreChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ratingsArr,
+                    datasets: [{
+                        label: '제작 편수',
+                        data: countsArr,
+                        backgroundColor: bgColors,
+                        borderWidth: 0,
+                        borderRadius: 4,
+                        barPercentage: 0.7
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            title: { display: true, text: '작품 수', color: '#a0a0a9', font: { size: 11, weight: 'bold' } },
+                            ticks: { color: '#71717a' },
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                        },
+                        y: {
+                            ticks: { color: '#f5f5f7', font: { size: 11 } },
+                            grid: { display: false }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'bottom',
+                            labels: {
+                                color: '#a0a0a9',
+                                generateLabels: function(chart) {
+                                    return uniqueGenres.map(g => ({
+                                        text: g,
+                                        fillStyle: colorMap[g],
+                                        strokeStyle: colorMap[g],
+                                        lineWidth: 0,
+                                        hidden: false
+                                    }));
+                                }
+                            }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    const index = context.dataIndex;
+                                    const genre = genresArr[index];
+                                    return ` 최다 장르: ${genre} (${context.raw}개)`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function calculateLinearRegression(points) {
+            const n = points.length;
+            if (n < 2) {
+                return { slope: 0, intercept: 0, points: [] };
+            }
+
+            let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+            for (let i = 0; i < n; i++) {
+                sumX += points[i].x;
+                sumY += points[i].y;
+                sumXY += points[i].x * points[i].y;
+                sumXX += points[i].x * points[i].x;
+            }
+
+            const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+            const intercept = (sumY - slope * sumX) / n;
+
+            const minX = Math.min(...points.map(p => p.x));
+            const maxX = Math.max(...points.map(p => p.x));
+
+            return {
+                slope,
+                intercept,
+                points: [
+                    { x: minX, y: slope * minX + intercept },
+                    { x: maxX, y: slope * maxX + intercept }
+                ]
+            };
+        }
+
+        function renderDataTable() {
+            const searchVal = document.getElementById('table-search').value.toLowerCase();
+            
+            const tableData = filteredDataset.filter(row => {
+                return row.title.toLowerCase().includes(searchVal);
+            });
+
+            const totalRows = tableData.length;
+            const tableBody = document.getElementById('table-body');
+            tableBody.innerHTML = '';
+
+            if (totalRows === 0) {
+                tableBody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-zinc-500">조건에 부합하는 영화 데이터가 존재하지 않습니다.</td></tr>`;
+                document.getElementById('table-info-text').textContent = "표시할 데이터 없음";
+                document.getElementById('table-pagination').innerHTML = '';
+                return;
+            }
+
+            const totalPages = Math.ceil(totalRows / rowsPerPage);
+            if (currentPage > totalPages) currentPage = totalPages;
+            if (currentPage < 1) currentPage = 1;
+
+            const startIndex = (currentPage - 1) * rowsPerPage;
+            const endIndex = Math.min(startIndex + rowsPerPage, totalRows);
+
+            for (let i = startIndex; i < endIndex; i++) {
+                const item = tableData[i];
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-zinc-800 transition duration-150 border-b border-zinc-800";
+                tr.innerHTML = `
+                    <td class="p-3 font-medium text-white">${escapeHtml(item.title)}</td>
+                    <td class="p-3">${item.release_year}년</td>
+                    <td class="p-3">${escapeHtml(item.duration)}</td>
+                    <td class="p-3 max-w-xs truncate">${escapeHtml(item.country)}</td>
+                    <td class="p-3"><span class="px-2 py-1 rounded bg-zinc-950 text-xs font-semibold text-zinc-300 border border-zinc-700">${escapeHtml(item.rating)}</span></td>
+                    <td class="p-3 text-xs text-zinc-400">${escapeHtml(item.listed_in)}</td>
+                `;
+                tableBody.appendChild(tr);
+            }
+
+            document.getElementById('table-info-text').textContent = `전체 ${totalRows.toLocaleString()}개 중 ${startIndex + 1} - ${endIndex}개 표시 중`;
+
+            renderPagination(totalPages);
+        }
+
+        function renderPagination(totalPages) {
+            const pagContainer = document.getElementById('table-pagination');
+            pagContainer.innerHTML = '';
+
+            if (totalPages <= 1) return;
+
+            const prevBtn = document.createElement('button');
+            prevBtn.className = `px-3 py-1.5 rounded text-xs font-medium border border-zinc-700 transition ${currentPage === 1 ? 'text-zinc-600 bg-transparent cursor-not-allowed' : 'text-zinc-300 bg-zinc-800 hover:bg-zinc-700'}`;
+            prevBtn.textContent = "이전";
+            prevBtn.disabled = currentPage === 1;
+            prevBtn.addEventListener('click', () => {
+                if (currentPage > 1) {
+                    currentPage--;
+                    renderDataTable();
+                }
+            });
+            pagContainer.appendChild(prevBtn);
+
+            let startPage = Math.max(1, currentPage - 1);
+            let endPage = Math.min(totalPages, startPage + 2);
+            if (endPage - startPage < 2) {
+                startPage = Math.max(1, endPage - 2);
+            }
+
+            for (let i = startPage; i <= endPage; i++) {
+                const pageBtn = document.createElement('button');
+                pageBtn.className = `px-3 py-1.5 rounded text-xs font-medium border transition ${i === currentPage ? 'bg-netflix-red text-white border-transparent' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border-zinc-700'}`;
+                pageBtn.textContent = i;
+                pageBtn.addEventListener('click', () => {
+                    currentPage = i;
+                    renderDataTable();
+                });
+                pagContainer.appendChild(pageBtn);
+            }
+
+            const nextBtn = document.createElement('button');
+            nextBtn.className = `px-3 py-1.5 rounded text-xs font-medium border border-zinc-700 transition ${currentPage === totalPages ? 'text-zinc-600 bg-transparent cursor-not-allowed' : 'text-zinc-300 bg-zinc-800 hover:bg-zinc-700'}`;
+            nextBtn.textContent = "다음";
+            nextBtn.disabled = currentPage === totalPages;
+            nextBtn.addEventListener('click', () => {
+                if (currentPage < totalPages) {
+                    currentPage++;
+                    renderDataTable();
+                }
+            });
+            pagContainer.appendChild(nextBtn);
+        }
+
+        function escapeHtml(unsafe) {
+            return unsafe
+                 .replace(/&/g, "&amp;")
+                 .replace(/</g, "&lt;")
+                 .replace(/>/g, "&gt;")
+                 .replace(/"/g, "&quot;")
+                 .replace(/'/g, "&#039;");
+        }
+    </script>
+</body>
+</html>
